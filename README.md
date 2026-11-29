@@ -1,3 +1,6 @@
+# under development, please wait☕
+to many bugs😑
+
 # AiChat
 
 AiChat is a small Android chat client that talks to AI providers **with your own
