@@ -90,6 +90,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.security.crypto)
-
+    implementation(libs.androidx.browser)
     testImplementation(libs.junit)
 }

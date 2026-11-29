@@ -342,7 +342,97 @@
     return false;
   }
 
-  // ---------------------------------------------------------------------- init
+  // ------------------------------------------------------- OAuth callback input
+
+  function showOauthCallbackPrompt(state) {
+    if (el('modal').hidden) {
+      openModal({
+        title: 'OpenRouter login',
+        message: 'After authorising in your browser, paste the callback URL (or just the code) below.',
+        multiline: true,
+        placeholder: 'Paste callback URL here'
+      });
+    }
+    el('modal-text').textContent =
+      'After authorising in your browser, paste the callback URL (or just the code) below.';
+    // Keep the modal open and focus the input.
+    var input = el('modal-input');
+    if (input) {
+      input.value = '';
+      setTimeout(function () {
+        input.focus();
+        input.select();
+      }, 40);
+    }
+  }
+
+  function finishModal(ok) {
+    if (!modalResolve) return;
+    var resolve = modalResolve;
+    var kind = modalKind;
+    var value = kind === 'prompt' ? el('modal-input').value : null;
+    modalResolve = null;
+    modalKind = null;
+    el('modal').hidden = true;
+    resolve(kind === 'confirm' ? !!ok : ok ? value : null);
+  }
+
+  // ------------------------------------------------------- OAuth callback handling
+
+  function extractCodeAndState(text) {
+    // Supports: aichat://oauth/callback?code=...&state=...  or just ?code=...
+    var code = null;
+    var state = null;
+    var match = text.match(/[?&]code=([^&]+)/);
+    if (match) code = decodeURIComponent(match[1]);
+    match = text.match(/[?&]state=([^&]+)/);
+    if (match) state = decodeURIComponent(match[1]);
+    return { code: code, state: state };
+  }
+
+  async function completeOauthFromText(text) {
+    var extracted = extractCodeAndState(text);
+    if (!extracted.code || !extracted.state) {
+      App.toast('No code or state found in the pasted text.', 'error');
+      return;
+    }
+    var state = extracted.state;
+    if (window.__aichatOauth && window.__aichatOauth[state]) {
+      // The state matches; complete the exchange.
+      try {
+        var res = await NativeBridge.call('oauth.exchange', {
+          code: extracted.code,
+          codeVerifier: window.__aichatOauth[state].codeVerifier,
+          state: state
+        });
+        if (res.ok) {
+          App.toast('Connected to OpenRouter as ' + (res.userId || 'user'));
+          state().settings = await NativeBridge.call('settings.get', {});
+          App.refreshHeader();
+          renderFreeModels();
+          renderModelSelect();
+          close();
+        } else {
+          App.toast((res.error && res.error.message) || 'Login failed.', 'error');
+        }
+      } catch (err) {
+        App.toast(err.message, 'error');
+      }
+    } else {
+      App.toast('Invalid or expired login state. Please try again.', 'error');
+    }
+  }
+
+  // The native layer calls this when the user has pasted a callback URL.
+  window.App = {
+    state: state,
+    toast: toast,
+    prompt: prompt,
+    confirm: confirm,
+    showOauthCallbackPrompt: showOauthCallbackPrompt,
+    openChat: openChat,
+    newChat: newChat,
+  };
 
   function bindChrome() {
     el('new-chat').addEventListener('click', newChat);

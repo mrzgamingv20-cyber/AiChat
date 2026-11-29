@@ -105,9 +105,23 @@
           <span class="hint">Lower is more focused, higher is more creative.</span>
         </label>
 
+        <label class="field">
+          <span class="field-label">Search models</span>
+          <input id="model-filter" type="search" placeholder="Filter free models…" spellcheck="false" autocapitalize="off" />
+          <button id="refresh-models" class="text-btn" type="button">Refresh</button>
+          <span class="hint">Free models loaded from OpenRouter's public catalog.</span>
+        </label>
+
+        <div class="field">
+          <span class="field-label">Free models (auto-routed)</span>
+          <div id="free-models" class="model-grid"></div>
+        </div>
+
         <div class="sheet-actions">
           <button class="secondary-btn" id="test-btn" type="button">Test connection</button>
           <button class="primary-btn" id="save-btn" type="button">Save</button>
+          <button class="primary-btn" id="openrouter-connect" type="button">Continue with OpenRouter</button>
+          <button class="secondary-btn" id="openrouter-disconnect" type="button">Disconnect</button>
         </div>
         <p class="test-result" id="test-result" hidden></p>
 

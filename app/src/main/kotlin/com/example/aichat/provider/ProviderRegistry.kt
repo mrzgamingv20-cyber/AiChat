@@ -7,6 +7,7 @@ class ProviderRegistry {
 
     private val providers: Map<String, AiProvider> = listOf(
         OpenAiCompatProvider(),
+        OpenRouterProvider(),
         AnthropicProvider(),
         GeminiProvider()
     ).associateBy { it.id }

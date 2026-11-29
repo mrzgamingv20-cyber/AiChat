@@ -15,6 +15,13 @@ import com.example.aichat.data.ChatRepository
 import com.example.aichat.data.SecureKeyStore
 import com.example.aichat.data.SettingsStore
 import com.example.aichat.data.StreamSink
+import com.example.aichat.openrouter.ModelRepository
+import com.example.aichat.openrouter.OpenRouterOAuth
+import com.example.aichat.openrouter.OpenRouterOAuth.ExchangeResult
+import com.example.aichat.openrouter.OpenRouterModel
+import com.example.aichat.openrouter.OpenRouterPricing
+import com.example.aichat.openrouter.PKCEManager
+import com.example.aichat.provider.OpenRouterProvider
 import com.example.aichat.provider.ProviderConfig
 import com.example.aichat.provider.ProviderRegistry
 import com.example.aichat.util.AppError
@@ -104,6 +111,16 @@ class NativeBridge(
         "chat.stop" -> chatStop(params)
         "chat.regenerate" -> chatRegenerate(params)
         "chat.editLast" -> chatEditLast(params)
+        "oauth.start" -> oauthStart(params)
+        "oauth.exchange" -> oauthExchange(params)
+        "oauth.disconnect" -> oauthDisconnect(params)
+        "oauth.isConnected" -> JSONObject().put("connected", keyStore.hasKey(OpenRouterProvider.ID))
+        "models.fetch" -> modelsFetch(params)
+        "models.search" -> modelsSearch(params)
+        "models.getDetails" -> modelsGetDetails(params)
+        "chats.export" -> chatsExport()
+        "chats.deleteAll" -> chatsDeleteAll()
+        "credentials.clearAll" -> credentialsClearAll()
         "log" -> {
             Logger.d("JS", params.optString("message"))
             JSONObject()
@@ -330,6 +347,113 @@ class NativeBridge(
             .put("assistantMessage", result.assistantMessage.toJson())
     }
 
+    // -------------------------------------------------------------------- oauth
+
+    private fun oauthStart(params: JSONObject): JSONObject {
+        val callbackUrl = params.optString("callbackUrl")
+        val state = PKCEManager.generateState()
+        val authRequest = OpenRouterOAuth.startAuth(callbackUrl, state)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authRequest.authUrl))
+        if (intent.resolveActivity(activity.packageManager) != null) {
+            activity.startActivity(intent)
+        } else {
+            Logger.w(TAG, "No browser activity found for OAuth URL")
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("authUrl", authRequest.authUrl)
+            .put("state", authRequest.state)
+            .put("codeVerifier", authRequest.codeVerifier)
+            .put("codeChallenge", authRequest.codeChallenge)
+    }
+
+    private suspend fun oauthExchange(params: JSONObject): JSONObject {
+        val code = params.optString("code")
+        val codeVerifier = params.optString("codeVerifier")
+        val state = params.optString("state")
+        if (state.isBlank()) {
+            return JSONObject().put("ok", false).put("error", AppError(AppError.CONFIG, "Missing state."))
+        }
+        val result = runCatching {
+            OpenRouterOAuth.exchangeCode(code, codeVerifier, "S256")
+        }.getOrDefault(ExchangeResult(null, null))
+        if (result.key.isNullOrBlank()) {
+            return JSONObject().put("ok", false).put("error", AppError(AppError.CONFIG, "No key returned by OpenRouter."))
+        }
+        keyStore.saveKey(OpenRouterProvider.ID, result.key)
+        return JSONObject()
+            .put("ok", true)
+            .put("userId", result.userId)
+    }
+
+    private fun oauthDisconnect(params: JSONObject): JSONObject {
+        val providerId = params.optString("providerId").ifBlank { OpenRouterProvider.ID }
+        keyStore.deleteKey(providerId)
+        return JSONObject().put("ok", true)
+    }
+
+    // ------------------------------------------------------------------- models
+
+    private suspend fun modelsFetch(params: JSONObject): JSONObject {
+        val repo = ModelRepository()
+        val models = repo.getCachedModels()
+        val list = JSONArray()
+        models.forEach { list.put(it.toJson()) }
+        return JSONObject().put("ok", true).put("models", list)
+    }
+
+    private suspend fun modelsSearch(params: JSONObject): JSONObject {
+        val query = params.optString("query").trim()
+        val repo = ModelRepository()
+        val models = repo.getCachedModels()
+        val results = repo.searchModels(models, query)
+        val list = JSONArray()
+        results.forEach { list.put(it.toJson()) }
+        return JSONObject().put("ok", true).put("models", list)
+    }
+
+    private suspend fun modelsGetDetails(params: JSONObject): JSONObject {
+        val modelId = params.optString("modelId")
+        val repo = ModelRepository()
+        val result = repo.getModelDetails(modelId)
+        return if (result.isSuccess) {
+            JSONObject().put("ok", true).put("model", result.getOrDefault(OpenRouterModel("", "", -1, OpenRouterPricing("1", "1"), null, emptyList(), "", false, false)).toJson())
+        } else {
+            JSONObject().put("ok", false).put("error", AppError(AppError.CONFIG, "Failed to fetch model details."))
+        }
+    }
+
+    // --------------------------------------------------------------------- chats
+
+    private suspend fun chatsExport(): JSONObject {
+        val chats = repository.listChats()
+        val messages = chats.flatMap { chat ->
+            repository.messages(chat.id).map { m ->
+                """{"chatId":"${m.chatId}","role":"${m.role}","content":"${m.content}","status":"${m.status}"}"""
+            }
+        }
+        val chatJson = chats.joinToString(",") {
+            """{"id":"${it.id}","title":"${it.title}","updatedAt":${it.updatedAt}}"""
+        }
+        val msgJson = messages.joinToString(",")
+        val bundle = """{"chats":[%s],"messages":[%s]}""".format(chatJson, msgJson)
+        return JSONObject()
+            .put("ok", true)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("data", bundle)
+    }
+
+    private suspend fun chatsDeleteAll(): JSONObject {
+        repository.listChats().forEach { repository.deleteChat(it.id) }
+        streamChats.entries.filter { it.value != null }.forEach { (id, _) -> streams.remove(id) }
+        return JSONObject().put("ok", true)
+    }
+
+    private fun credentialsClearAll(): JSONObject {
+        keyStore.deleteKey(OpenRouterProvider.ID)
+        return JSONObject().put("ok", true)
+    }
+
     // ---------------------------------------------------------------- streaming
 
     private fun launchStream(requestId: String, chatId: String, assistantId: String) {
@@ -380,7 +504,7 @@ class NativeBridge(
         }
     }
 
-    // ----------------------------------------------------------------- plumbing
+    // ---------------------------------------------------------------- plumbing
 
     private fun respond(id: String, result: JSONObject) {
         val payload = JSONObject()

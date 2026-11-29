@@ -17,6 +17,13 @@
   var busy = false;
   var lastHasKey = false;
   var hideTimer = null;
+  var els = {};
+  var openState = false;
+  var busy = false;
+  var lastHasKey = false;
+  var hideTimer = null;
+  var currentProviderId = '';
+  var modelList = [];
 
   function state() {
     return App.state;
@@ -58,6 +65,25 @@
     els.keyClear.addEventListener('click', clearKey);
 
     populateProviders();
+
+    document.getElementById('openrouter-connect').addEventListener('click', loginWithOpenRouter);
+    document.getElementById('openrouter-disconnect').addEventListener('click', oauthDisconnect);
+    els.model.addEventListener('change', function () {
+      // Model selection is handled by the model browser (radio rows); this
+      // listener is a fallback for direct edits.
+    });
+    var modelFilter = document.getElementById('model-filter');
+    if (modelFilter) {
+      modelFilter.addEventListener('input', function (event) {
+        searchFreeModels(event.target.value);
+      });
+    }
+    var refreshModels = document.getElementById('refresh-models');
+    if (refreshModels) {
+      refreshModels.addEventListener('click', fetchFreeModels);
+    }
+
+    populateProviderGrid();
   }
 
   function selectProvider(providerId) {
@@ -284,6 +310,234 @@
     } catch (err) {
       App.toast(err.message, 'error');
     }
+  }
+
+  // ------------------------------------------------------------- OpenRouter oauth
+
+  async function oauthStart() {
+    try {
+      var res = await NativeBridge.call('oauth.start', {
+        callbackUrl: window.APP_CALLBACK_URL || 'aichat://oauth/callback'
+      });
+      if (!res.ok) {
+        App.toast((res.error && res.error.message) || 'Failed to start login.', 'error');
+        return;
+      }
+      // The native layer launches the system browser directly.
+      storeOauthState(res.state, res.codeVerifier);
+      // Show a prompt for the user to paste the full callback URL (or just the
+      // code) returned by the browser after authorising.
+      App.showOauthCallbackPrompt(res.state);
+    } catch (err) {
+      App.toast(err.message, 'error');
+    }
+  }
+
+  function storeOauthState(state, verifier) {
+    window.__aichatOauth = window.__aichatOauth || {};
+    window.__aichatOauth[state] = { state: state, codeVerifier: verifier };
+    window.__aichatOauthCb = window.__aichatOauthCb || [];
+    window.__aichatOauthCb.push(function (code, state) {
+      if (window.__aichatOauth && window.__aichatOauth[state]) {
+        window.__aichatOauth[state].code = code;
+        tryCompleteOauth(code, state);
+      }
+    });
+  }
+
+  function startOauthPolling(state) {
+    var interval = 1500;
+    var attempts = 0;
+    var maxAttempts = 40; // 60s timeout
+    var id = setInterval(function () {
+      if (window.__aichatOauth && window.__aichatOauth[state] && window.__aichatOauth[state].code) {
+        clearInterval(id);
+        tryCompleteOauth(window.__aichatOauth[state].code, state);
+      } else if (++attempts >= maxAttempts) {
+        clearInterval(id);
+        App.toast('Login timed out. Please try again.', 'error');
+        window.__aichatOauth = null;
+      }
+    }, interval);
+  }
+
+  function tryCompleteOauth(code, state) {
+    if (window.__aichatOauthCb) {
+      window.__aichatOauthCb.some(function (cb) {
+        cb(code, state);
+        return true;
+      });
+    }
+    var pending = window.__aichatOauthPending = window.__aichatOauthPending || {};
+    if (pending[state]) {
+      delete pending[state];
+    }
+    window.__aichatOauth = null;
+    window.__aichatOauthCb = null;
+  }
+
+  async function oauthExchange(code, state) {
+    // The code and verifier were stored during oauthStart.
+    if (!window.__aichatOauth || !window.__aichatOauth[state]) {
+      App.toast('Invalid login state. Please try again.', 'error');
+      return;
+    }
+    try {
+      var res = await NativeBridge.call('oauth.exchange', {
+        code: code,
+        codeVerifier: window.__aichatOauth[state].codeVerifier,
+        state: state
+      });
+      if (res.ok) {
+        App.toast('Connected to OpenRouter as ' + (res.userId || 'user'));
+        state().settings = await NativeBridge.call('settings.get', {});
+        App.refreshHeader();
+        renderFreeModels();
+        renderModelSelect();
+        close();
+      } else {
+        App.toast((res.error && res.error.message) || 'Login failed.', 'error');
+      }
+    } catch (err) {
+      App.toast(err.message, 'error');
+    }
+  }
+
+  async function oauthDisconnect() {
+    try {
+      await NativeBridge.call('oauth.disconnect', { providerId: 'openrouter' });
+      state().settings = await NativeBridge.call('settings.get', {});
+      App.refreshHeader();
+      App.toast('OpenRouter disconnected');
+      renderFreeModels();
+      renderModelSelect();
+    } catch (err) {
+      App.toast(err.message, 'error');
+    }
+  }
+
+  async function loginWithOpenRouter() {
+    if (state().settings && state().settings.hasKey) {
+      App.toast('OpenRouter is already connected.', 'info');
+      return;
+    }
+    oauthStart();
+  }
+
+  async function fetchFreeModels() {
+    try {
+      var res = await NativeBridge.call('models.fetch');
+      if (res.ok) {
+        modelList = res.models || [];
+        renderFreeModels();
+        renderModelSelect();
+      } else {
+        App.toast((res.error && res.error.message) || 'Failed to load models.', 'error');
+      }
+    } catch (err) {
+      App.toast(err.message, 'error');
+    }
+  }
+
+  async function searchFreeModels(query) {
+    if (!query) return;
+    try {
+      var res = await NativeBridge.call('models.search', { query: query });
+      if (res.ok) {
+        modelList = res.models || [];
+        renderFreeModels();
+      }
+    } catch (err) {
+      App.toast(err.message, 'error');
+    }
+  }
+
+  function renderFreeModels() {
+    var container = document.getElementById('free-models');
+    if (!container) return;
+    container.innerHTML = '';
+    if (modelList.length === 0) {
+      var empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'No free models available. Check back later.';
+      container.appendChild(empty);
+      return;
+    }
+    var filter = document.getElementById('model-filter') || {};
+    var q = (filter && filter.value) || ''.toLowerCase();
+    var filtered = modelList.filter(function (m) {
+      if (m.isFree !== true) return false;
+      if (q && !m.name.toLowerCase().includes(q) && !m.id.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    filtered.forEach(function (m) {
+      var row = document.createElement('label');
+      row.className = 'model-row';
+      row.innerHTML =
+        '<input type="radio" name="model" value="' + m.id + '" ' + (m.isAutoFreeRouter ? 'checked' : '') + ' />' +
+        '<span class="model-info">' +
+          '<span class="model-name">' + escapeHtml(m.name) + '</span>' +
+          '<span class="model-id">' + escapeHtml(m.id) + '</span>' +
+          (m.contextLength ? '<span class="model-context">' + m.contextLength + ' tokens</span>' : '') +
+        '</span>' +
+        '<span class="model-badge' + (m.isFree ? ' free' : '') + '">' +
+          (m.isAutoFreeRouter ? 'Free Router' : 'Free') +
+        '</span>';
+      row.addEventListener('click', function (event) {
+        event.preventDefault();
+        var input = row.querySelector('input[type="radio"]');
+        if (input) input.checked = true;
+        selectModel(m.id);
+      });
+      row.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          var input = row.querySelector('input[type="radio"]');
+          if (input) input.checked = true;
+          var modelId = input ? input.value : '';
+          if (modelId) selectModel(modelId);
+        }
+      });
+      container.appendChild(row);
+    });
+  }
+
+  function renderModelSelect() {
+    var select = document.getElementById('model');
+    if (!select) return;
+    var current = select.value;
+    select.innerHTML = '';
+    modelList.forEach(function (m) {
+      if (!m.isFree) return;
+      var option = document.createElement('option');
+      option.value = m.id;
+      option.textContent = m.name + ' (' + m.id + ')';
+      select.appendChild(option);
+    });
+    if (current && modelList.some(function (m) { return m.id === current; })) {
+      select.value = current;
+    }
+  }
+
+  function selectModel(modelId) {
+    var select = document.getElementById('model');
+    if (!select) return;
+    if (select.value !== modelId) {
+      select.value = modelId;
+      try {
+        NativeBridge.call('settings.save', {
+          providerId: els.providerSelect.value,
+          model: modelId
+        }).catch(function () {});
+      } catch (e) {}
+    }
+    App.refreshHeader();
+  }
+
+  function escapeHtml(text) {
+    var div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
   }
 
   function showResult(message, ok) {
