@@ -58,9 +58,11 @@
     node.type = 'button';
     node.innerHTML = html;
     if (onClick) {
-      node.addEventListener('click', function (e) {
+      // Gunakan pointerup agar responsif di touch dan mouse
+      node.addEventListener('pointerup', function (e) {
         e.preventDefault();
-        onClick(e);
+        e.stopPropagation();
+        if (!node.disabled) onClick(e);
       });
     }
     if (busy) node.disabled = true;
@@ -173,6 +175,7 @@
   async function openKeyPage() {
     if (busy) return;
     busy = true;
+    refresh(); // Update UI to show disabled state
     try {
       await selectGemini();
       await NativeBridge.call('app.openKeyPage');
@@ -224,6 +227,7 @@
     build: build,
     mount: mount,
     refresh: refresh,
+    signIn: signIn,
     isAwaiting: function () {
       return awaiting;
     }

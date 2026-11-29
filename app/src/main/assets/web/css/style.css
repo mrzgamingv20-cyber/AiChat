@@ -934,6 +934,11 @@ button {
   user-select: none;
   -webkit-user-select: none;
   text-align: left;
+  /* Pastikan klikable di WebView Android */
+  -webkit-tap-highlight-color: rgba(91, 108, 255, 0.15);
+  pointer-events: auto;
+  min-height: 44px;
+  outline: none;
 }
 
 .provider-pill:hover {
@@ -1797,6 +1802,24 @@ body {
   color: var(--muted);
   font-size: 11.5px;
   line-height: 1.45;
+}
+
+/* Tombol Google di empty state */
+.empty-google-row {
+  margin: 4px 0 0;
+  display: flex;
+  justify-content: center;
+}
+
+.empty-google-row .google-btn {
+  width: 100%;
+  max-width: 320px;
+}
+
+.empty-divider {
+  margin: 10px 0 2px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .connect-ok {

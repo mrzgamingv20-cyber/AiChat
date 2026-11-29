@@ -70,11 +70,9 @@
     if (!els.picker) return;
     var pills = els.picker.querySelectorAll('.provider-pill');
     pills.forEach(function (pill) {
-      if (pill.dataset.providerId === providerId) {
-        pill.classList.add('active');
-      } else {
-        pill.classList.remove('active');
-      }
+      var isActive = pill.dataset.providerId === providerId;
+      pill.classList.toggle('active', isActive);
+      pill.setAttribute('aria-checked', isActive ? 'true' : 'false');
     });
   }
 
@@ -99,28 +97,18 @@
         providers[0].id;
 
       providers.forEach(function (provider) {
-        var pill = document.createElement('button');
-        pill.type = 'button';
+        var pill = document.createElement('div');
         pill.className = 'provider-pill' + (provider.id === activeId ? ' active' : '');
         pill.dataset.providerId = provider.id;
         pill.textContent = provider.name;
+        pill.setAttribute('role', 'radio');
+        pill.setAttribute('tabindex', '0');
+        pill.setAttribute('aria-checked', provider.id === activeId ? 'true' : 'false');
 
-        var lastPillTouch = 0;
-        function handlePillSelect(e) {
-          var now = Date.now();
-          if (now - lastPillTouch < 400) return;
-          lastPillTouch = now;
+        // Gunakan div + onclick sederhana agar tidak ada konflik event di WebView
+        pill.onclick = function () {
           selectProvider(provider.id);
-        }
-
-        pill.addEventListener('click', function (e) {
-          e.preventDefault();
-          handlePillSelect(e);
-        });
-        pill.addEventListener('touchend', function (e) {
-          e.preventDefault();
-          handlePillSelect(e);
-        }, { passive: false });
+        };
 
         els.picker.appendChild(pill);
       });
