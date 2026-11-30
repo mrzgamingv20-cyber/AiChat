@@ -1,5 +1,4 @@
-# under development, please wait☕
-to many bugs😑
+
 
 # AiChat
 
